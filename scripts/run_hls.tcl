@@ -11,12 +11,26 @@ set part     $::env(HLS_PART)
 set period   $::env(HLS_PERIOD)
 set proj_dir $::env(HLS_PROJ)
 
-# Absolute paths everywhere. HLS mangles relative paths for nested
-# project directories and silently drops the design file from csim.
-open_component -reset [file normalize $proj_dir] -flow_target vivado
+# Make supplies absolute paths. Do not normalize them: this Vitis Tcl runtime
+# incorrectly drops the Desktop directory during normalization.
+foreach path [list $proj_dir $src $tb [info script]] {
+    if {[file pathtype $path] ne "absolute"} { error "Expected absolute path: $path" }
+}
+puts "Resolved project: $proj_dir"
+puts "Resolved kernel: $src"
+puts "Resolved testbench: $tb"
+puts "Resolved Tcl script: [info script]"
+open_component -reset $proj_dir -flow_target vivado
 set_top $top
-add_files [file normalize $src]
-add_files -tb [file normalize $tb]
+# These flags are applied to both design and testbench.
+set flags "-DN=$::env(HLS_N)"
+switch -- $::env(HLS_DTYPE) {
+    int8 { append flags " -DGEMM_INPUT_INT8=1" }
+    int16 { }
+    default { error "HLS_DTYPE must be int8 or int16" }
+}
+add_files -cflags $flags $src
+add_files -tb -cflags $flags $tb
 set_part $part
 create_clock -period $period -name default
 
@@ -26,7 +40,9 @@ create_clock -period $period -name default
 # and nothing the tool added on its own. The gemm_naive row was recorded
 # before this line existed; gemm_unopt is the same source with it.
 
-config_compile -pipeline_loops 0
+if {$::env(HLS_VITIS_DEFAULT) ne "1"} {
+    config_compile -pipeline_loops 0
+}
 
 # 1. Correctness gate.
 csim_design

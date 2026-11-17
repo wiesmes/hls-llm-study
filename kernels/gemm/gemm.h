@@ -3,8 +3,16 @@
 
 #include <stdint.h> // Include the header for fixed-width integer types
 
-#define N 32            //  Matrix size (32x32)
-typedef int16_t data_t; // input element type
+// BEGIN CONFIGURABLE TYPES
+// Standalone C++ defaults match Setting A; the Makefile supplies settings flags.
+#ifndef N
+#define N 32
+#endif
+#ifdef GEMM_INPUT_INT8
+typedef int8_t data_t; // Setting B inputs
+#else
+typedef int16_t data_t; // default input element type
+#endif
 typedef int32_t acc_t; // accumulator/output type (avoids overflow)
 
 
