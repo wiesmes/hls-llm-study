@@ -1,36 +1,34 @@
 # harness.py
 # The LLM optimization loop: build the prompt, ask the model, extract the code,
 # skip duplicates, synthesize, and keep the best valid kernel.
-# Usage: py scripts/harness.py [full | metrics_only]
+# Usage: py scripts/harness.py [full | metrics_only] [--setting NAME] [--iters N]
 
 # Part 1: imports
+import argparse
 import csv
+import json
 import re
-import sys
 from pathlib import Path
 from datetime import datetime
 
 
 from llm_client import ask, save_counts
 from run_variant import run_variant
+from settings import DEFAULT_SETTING, SETTINGS, get_setting, header_context
 
 
 
 # Part 2: file paths
 ROOT = Path(__file__).resolve().parent.parent # repo root
-HEADER = ROOT / "kernels" / "gemm" / "gemm.h"
 
 START_KERNEL = ROOT/"kernels/gemm/gemm.cpp"
 PROMPT = ROOT/"prompts/gemm_optimize.txt"
-RESULTS = ROOT/"results" / "results.csv"
-LOG_DIR = ROOT/"logs/llm_logs"
 START_LABEL = "gemm_unopt"
-MAX_DSP = 220
-MAX_BRAM = 280      # BRAM_18K units, as reported by HLS
-MAX_LUT = 53200
-MAX_FF = 106400
-MAX_PERIOD_NS = 10.0
-N_ITERS = 10
+
+
+def build_dir(name, setting):
+    return ROOT / "build" / f"{setting.name}_gemm_gemm_{name}"
+
 
 # Part 3: extract_code(reply) -> code string or None
 def extract_code(reply):
@@ -50,18 +48,20 @@ def get_change(code):
     return match.group(1).strip()[:120] if match else "no description given"
 
 # Part 4: find_row(label) -> the results.csv row with that label
-def find_row(label):
+def find_row(label, results_csv):
     """Return the most recent results.csv row whose label matches, as a dict."""
-    with open(RESULTS, newline="", encoding="utf-8") as f:
+    if not results_csv.exists():
+        return None
+    with open(results_csv, newline="", encoding="utf-8") as f:
         rows = [r for r in csv.DictReader(f) if label in r.values()]
     return rows[-1] if rows else None
 
 def format_metrics(row):
     return "\n".join(f"{key}: {value}" for key, value in row.items())
 
-def get_warnings(name):
+def get_warnings(name, setting):
     """Return the useful lines from this run's HLS log, or "" if there's no log."""
-    log_path = ROOT/"build"/f"gemm_gemm_{name}"/"hls"/"hls.log"
+    log_path = build_dir(name, setting)/"hls"/"hls.log"
     if not log_path.exists():
         return ""
     kept =[]
@@ -70,9 +70,9 @@ def get_warnings(name):
             kept.append(line[:300])
     return "\n".join(kept)
 
-def get_failure_reason(name):
+def get_failure_reason(name, setting):
     """Return the first compiler error from this run's csim log, cleaned of the file path."""
-    log_path = ROOT/"build"/f"gemm_gemm_{name}"/"hls"/"csim"/"report"/"gemm_csim.log"
+    log_path = build_dir(name, setting)/"hls"/"csim"/"report"/"gemm_csim.log"
     if not log_path.exists():
         return "No csim log found."
     for line in log_path.read_text(encoding = "utf-8", errors = "ignore").splitlines():
@@ -83,9 +83,9 @@ def get_failure_reason(name):
 
     return "No error found in csim log."
 
-def failure_type(name):
+def failure_type(name, setting):
     """Say why a kernel produced no CSV row: tool_error, wrong_result, compile_error, or synth_fail."""
-    log_path = ROOT/"build"/f"gemm_gemm_{name}"/"hls"/"csim"/"report"/"gemm_csim.log"
+    log_path = build_dir(name, setting)/"hls"/"csim"/"report"/"gemm_csim.log"
     if not log_path.exists():
         return "tool_error"      # csim never ran: a setup problem, not the model
     log = log_path.read_text(encoding="utf-8", errors="ignore")
@@ -95,21 +95,30 @@ def failure_type(name):
         return "compile_error"
     return "synth_fail"          # csim passed, so synthesis must have failed
 
-def classify(row):
+def classify(row, setting=None):
     """Return 'build_fail', 'over_limit', 'timing_fail', or 'ok' for a run_variant result."""
+    setting = setting or get_setting()
     if row is None:
         return "build_fail"
-    if float(row["dsp"]) > MAX_DSP or float(row["bram"]) > MAX_BRAM or float(row["lut"]) > MAX_LUT or float(row["ff"]) > MAX_FF:
+    if any(float(row[resource]) > limit for resource, limit in setting.limits.items()):
         return "over_limit"
-    if float(row["estimated_period_ns"]) > MAX_PERIOD_NS:
+    if float(row["estimated_period_ns"]) > setting.period:
         return "timing_fail"
     return "ok"
 
 # Part 5: build_prompt(kernel, metrics) -> the filled-in prompt
 
-def build_prompt(kernel, metrics, warnings="", history=""):
+def build_prompt(kernel, metrics, warnings="", history="", setting=None):
+    setting = setting or get_setting()
     text = PROMPT.read_text(encoding="utf-8")
-    text = text.replace("{header}", HEADER.read_text(encoding="utf-8"))
+    text = text.replace("{device}", setting.device)
+    text = text.replace("{part}", setting.part)
+    text = text.replace("{clock_mhz}", f"{1000 / setting.period:g}")
+    for resource, limit in setting.limits.items():
+        text = text.replace("{" + resource + "_limit}", f"{limit:,}" if resource in ("lut", "ff") else str(limit))
+    uram = f"\n* URAM: no more than {setting.limits['uram']}" if "uram" in setting.limits else ""
+    text = text.replace("{uram_limit_line}", uram)
+    text = text.replace("{header}", header_context(setting))
     text = text.replace("{kernel}", kernel)
     text = text.replace("{metrics}", metrics)
     text = text.replace("{warnings}", warnings)
@@ -118,28 +127,49 @@ def build_prompt(kernel, metrics, warnings="", history=""):
 
 # Part 6: main() -> run one iteration
 def main():
-    condition = sys.argv[1] if len(sys.argv) > 1 else "full"
-    if condition not in ("full", "metrics_only"):
-        raise SystemExit(f"Unknown condition: {condition}")
-
-    run_id = datetime.now().strftime("%Y%m%d_%H%M") + "_" + condition
+    parser = argparse.ArgumentParser(description="Run one greedy LLM optimization experiment.")
+    parser.add_argument("condition", nargs="?", choices=("full", "metrics_only"), default="full")
+    parser.add_argument("--setting", choices=SETTINGS, default=DEFAULT_SETTING)
+    parser.add_argument("--iters", type=int, help="Override the setting's iteration count")
+    parser.add_argument("--output-root", type=Path,
+                        help="Isolate test CSV and logs under this directory")
+    args = parser.parse_args()
+    setting = get_setting(args.setting)
+    n_iters = setting.iters if args.iters is None else args.iters
+    if n_iters < 1:
+        parser.error("--iters must be at least 1")
+    condition = args.condition
+    output_root = args.output_root.resolve() if args.output_root else None
+    results_csv = output_root / "results.csv" if output_root else setting.results
+    log_dir = output_root / "llm_logs" if output_root else setting.logs
+    legacy_csv = ROOT / "results/results.csv"
+    if results_csv.resolve() == legacy_csv.resolve():
+        parser.error("--output-root must not target the legacy results/results.csv")
+    run_id = datetime.now().strftime("%Y%m%d_%H%M") + "_" + setting.name + "_" + condition
     print("Run ID:", run_id)
 
     # Starting state
-    current_row = find_row(START_LABEL)
+    current_row = find_row(START_LABEL, results_csv)
 
     if current_row is None:
-        raise SystemExit(f"No row labeled {START_LABEL} in {RESULTS}")
+        raise SystemExit(f"No row labeled {START_LABEL} in {results_csv}. Synthesize the unoptimized baseline first.")
 
     current_code = START_KERNEL.read_text(encoding="utf-8")
-    current_warnings = get_warnings("unopt")
+    current_warnings = get_warnings("unopt", setting)
     print("Start warnings length:", len(current_warnings))  # 0 means get_warnings can't find hls.log (Fix 2)
     history = []
     seen = {normalize(current_code): "the starting kernel"}
 
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    print("Setting:", setting.name, "Limits:", setting.limits, "Clock:", setting.period)
+    print("Results:", results_csv, "Logs:", log_dir, "Iterations:", n_iters)
+    (log_dir / f"{run_id}_run.json").write_text(json.dumps({
+        "setting": setting.name, "part": setting.part, "period_ns": setting.period,
+        "dtype": setting.dtype, "n": setting.n, "iters": n_iters,
+        "limits": setting.limits, "results_csv": str(results_csv), "log_dir": str(log_dir),
+    }, indent=2) + "\n", encoding="utf-8")
 
-    for i in range(1, N_ITERS + 1):
+    for i in range(1, n_iters + 1):
         name = f"{run_id}_iter{i}"
         print(f"\n=== {name} ===")
 
@@ -151,13 +181,13 @@ def main():
             history_text = ""
 
         prompt = build_prompt(current_code, format_metrics(current_row),
-                              warnings_text, history_text)
+                              warnings_text, history_text, setting)
 
         print("Asking model...")
         reply = ask(prompt)
-        (LOG_DIR / f"{name}_prompt.txt").write_text(prompt, encoding="utf-8")
-        (LOG_DIR / f"{name}_reply.txt").write_text(reply, encoding="utf-8")
-        save_counts(LOG_DIR / f"{name}_counts.json")
+        (log_dir / f"{name}_prompt.txt").write_text(prompt, encoding="utf-8")
+        (log_dir / f"{name}_reply.txt").write_text(reply, encoding="utf-8")
+        save_counts(log_dir / f"{name}_counts.json")
 
         code = extract_code(reply)
         if code is None:
@@ -166,10 +196,10 @@ def main():
             row, status = None, "duplicate"
         else:
             print("Synthesizing...")
-            row = run_variant(name, code)
-            status = classify(row)
+            row = run_variant(name, code, setting, results_csv)
+            status = classify(row, setting)
             if status == "build_fail":
-                status = failure_type(name)
+                status = failure_type(name, setting)
                 if status == "tool_error":
                     raise SystemExit(f"{name}: csim never ran. Fix the setup, then rerun.")
 
@@ -179,7 +209,7 @@ def main():
             summary = f'iter{i}: "{change}" -> duplicate of {seen[normalize(code)]}, not synthesized'
         elif row is None:
             if status in ("wrong_result", "compile_error", "synth_fail"):
-                summary = f'iter{i}: "{change}" -> {status}: {get_failure_reason(name)}'
+                summary = f'iter{i}: "{change}" -> {status}: {get_failure_reason(name, setting)}'
             else:
                 summary = f'iter{i}: "{change}" -> {status}'
         else:
@@ -197,7 +227,7 @@ def main():
         if status == "ok" and float(row["latency_max"]) < float(current_row["latency_max"]):
             current_code = code
             current_row = row
-            current_warnings = get_warnings(name)
+            current_warnings = get_warnings(name, setting)
             print("Accepted as new current kernel.")
 
     print("\nBest result:", format_metrics(current_row))
