@@ -11,13 +11,16 @@ OLLAMA_URL = "http://localhost:11434/api/generate"
 #OLLAMA_MODEL = "fake-model"
 OLLAMA_MODEL = "qwen2.5-coder:7b"
 # Step 2: define ask(prompt) and build the data to send
-def ask(prompt):
+def ask(prompt, *, num_ctx=4096, seed=None):
     payload = {
         "model": OLLAMA_MODEL,
         "prompt": prompt,
         "stream": False,
-        "options": {"temperature": 0.8, "num_ctx": 4096}
+        "options": {"temperature": 0.8, "num_ctx": num_ctx}
     }
+
+    if seed is not None:
+        payload["options"]["seed"] = seed
 
 # Step 3: send it to the server and wait for the reply
 

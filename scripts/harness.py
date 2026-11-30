@@ -13,7 +13,7 @@ from datetime import datetime
 
 
 from llm_client import ask, save_counts
-from run_variant import run_variant
+from run_variant import BenchTimeout, run_variant
 from settings import DEFAULT_SETTING, SETTINGS, get_setting, header_context
 
 
@@ -114,6 +114,13 @@ def build_prompt(kernel, metrics, warnings="", history="", setting=None):
     text = text.replace("{device}", setting.device)
     text = text.replace("{part}", setting.part)
     text = text.replace("{clock_mhz}", f"{1000 / setting.period:g}")
+    if setting.name == "zcu106_int8_n64":
+        text = text.replace(" MHz target clock", f" MHz ({setting.period:g} ns) target clock")
+        text = text.replace(
+            "2. Hard rules\n",
+            "2. Hard rules\n"
+            "* Keep the default block-RAM interface. Do not add m_axi or s_axilite pragmas.\n",
+        )
     for resource, limit in setting.limits.items():
         text = text.replace("{" + resource + "_limit}", f"{limit:,}" if resource in ("lut", "ff") else str(limit))
     uram = f"\n* URAM: no more than {setting.limits['uram']}" if "uram" in setting.limits else ""
@@ -131,6 +138,7 @@ def main():
     parser.add_argument("condition", nargs="?", choices=("full", "metrics_only"), default="full")
     parser.add_argument("--setting", choices=SETTINGS, default=DEFAULT_SETTING)
     parser.add_argument("--iters", type=int, help="Override the setting's iteration count")
+    parser.add_argument("--seed", type=int, help="Ollama seed for this run")
     parser.add_argument("--output-root", type=Path,
                         help="Isolate test CSV and logs under this directory")
     args = parser.parse_args()
@@ -138,6 +146,8 @@ def main():
     n_iters = setting.iters if args.iters is None else args.iters
     if n_iters < 1:
         parser.error("--iters must be at least 1")
+    if setting.seeded and args.seed is None:
+        parser.error("--seed is required for " + setting.name)
     condition = args.condition
     output_root = args.output_root.resolve() if args.output_root else None
     results_csv = output_root / "results.csv" if output_root else setting.results
@@ -166,6 +176,7 @@ def main():
     (log_dir / f"{run_id}_run.json").write_text(json.dumps({
         "setting": setting.name, "part": setting.part, "period_ns": setting.period,
         "dtype": setting.dtype, "n": setting.n, "iters": n_iters,
+        "num_ctx": setting.num_ctx, "seed": args.seed, "temperature": 0.8,
         "limits": setting.limits, "results_csv": str(results_csv), "log_dir": str(log_dir),
     }, indent=2) + "\n", encoding="utf-8")
 
@@ -184,7 +195,7 @@ def main():
                               warnings_text, history_text, setting)
 
         print("Asking model...")
-        reply = ask(prompt)
+        reply = ask(prompt, num_ctx=setting.num_ctx, seed=args.seed)
         (log_dir / f"{name}_prompt.txt").write_text(prompt, encoding="utf-8")
         (log_dir / f"{name}_reply.txt").write_text(reply, encoding="utf-8")
         save_counts(log_dir / f"{name}_counts.json")
@@ -196,8 +207,12 @@ def main():
             row, status = None, "duplicate"
         else:
             print("Synthesizing...")
-            row = run_variant(name, code, setting, results_csv)
-            status = classify(row, setting)
+            try:
+                row = run_variant(name, code, setting, results_csv)
+            except BenchTimeout:
+                row, status = None, "timeout"
+            else:
+                status = classify(row, setting)
             if status == "build_fail":
                 status = failure_type(name, setting)
                 if status == "tool_error":

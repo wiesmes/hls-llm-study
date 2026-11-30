@@ -1,53 +1,65 @@
+#include <algorithm>
+#include <array>
 #include <cstdio>
-#include <cstdlib>
+#include <random>
 #include "gemm.h"
+
+#ifdef GEMM_INPUT_INT8
+static void fill_int8(data_t (&matrix)[N][N], std::mt19937 &rng) {
+    // Shuffle a balanced pool so each matrix exercises the entire INT8 range.
+    std::array<data_t, N * N> values;
+    for (int i = 0; i < N * N; ++i) {
+        values[i] = static_cast<data_t>(i % 256 - 128);
+    }
+    std::shuffle(values.begin(), values.end(), rng);
+    for (int i = 0; i < N; ++i) {
+        for (int j = 0; j < N; ++j) {
+            matrix[i][j] = values[i * N + j];
+        }
+    }
+}
+#endif
 
 int main() {
     data_t a[N][N], b[N][N];
     acc_t c[N][N];
-    int64_t c_ref[N][N];
-
-    std::srand(1);
-
-    // 1. fill inputs
-    for (int i = 0; i < N; i++) {
-        for (int j = 0; j < N; j++) {
-#ifdef GEMM_INPUT_INT8
-            // Fixed seed keeps repeated int8 correctness checks reproducible.
-            a[i][j] = static_cast<data_t>(std::rand() % 256 - 128);
-            b[i][j] = static_cast<data_t>(std::rand() % 256 - 128);
-#else
-            // Preserve the original Setting A inputs exactly.
-            a[i][j] = i + j;
-            b[i][j] = i - j;
-#endif
-        }
-    }
-
-    // 2. function under test
-    gemm(a, b, c);
-
-    // 3. software reference
-    for (int i = 0; i < N; i++) {
-        for (int j = 0; j < N; j++) {
-            int64_t sum = 0;
-            for (int k = 0; k < N; k++) {
-                sum += static_cast<int64_t>(a[i][k]) * b[k][j];
-            }
-            c_ref[i][j] = sum;
-        }
-    }
-
-    // 4. compare
     int errors = 0;
-    for (int i = 0; i < N; i++) {
-        for (int j = 0; j < N; j++) {
-            if (c[i][j] != c_ref[i][j]) errors++;
+#ifdef GEMM_INPUT_INT8
+    std::mt19937 rng(1);
+    constexpr int cases = 2;
+#else
+    constexpr int cases = 1;
+#endif
+    for (int test = 0; test < cases; ++test) {
+#ifdef GEMM_INPUT_INT8
+        fill_int8(a, rng);
+        fill_int8(b, rng);
+#else
+        for (int i = 0; i < N; ++i) {
+            for (int j = 0; j < N; ++j) {
+                a[i][j] = i + j;
+                b[i][j] = i - j;
+            }
+        }
+#endif
+        // Reset the output before each call to catch unwritten elements.
+        for (auto &row : c) {
+            std::fill(row, row + N, INT32_MIN);
+        }
+        gemm(a, b, c);
+
+        for (int i = 0; i < N; ++i) {
+            for (int j = 0; j < N; ++j) {
+                int64_t sum = 0;
+                for (int k = 0; k < N; ++k) {
+                    sum += static_cast<int64_t>(a[i][k]) * b[k][j];
+                }
+                if (c[i][j] != sum) ++errors;
+            }
         }
     }
 
-    // 5. report
-    if (errors) printf("FAIL: %d mismatches\n", errors);
-    else        printf("PASS\n");
+    if (errors) std::printf("FAIL: %d mismatches\n", errors);
+    else        std::printf("PASS\n");
     return errors ? 1 : 0;
 }

@@ -1,5 +1,6 @@
 """Checks for setting isolation; no Ollama or HLS calls."""
 import csv
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -40,6 +41,53 @@ class MatchedSettingsTests(unittest.TestCase):
         self.assertIn("* URAM: no more than 96", b)
         self.assertIn("* DSP: no more than 1728", b)
 
+    def test_n64_prompt_matches_classifier_caps(self):
+        setting = get_setting("zcu106_int8_n64")
+        prompt = harness.build_prompt("kernel", "metrics", setting=setting)
+        self.assertIn("xczu7ev-ffvc1156-2-e", prompt)
+        self.assertIn("100 MHz (10 ns) target clock", prompt)
+        self.assertIn("default block-RAM interface", prompt)
+        self.assertIn("#define N 64", prompt)
+        self.assertIn("typedef int8_t data_t", prompt)
+        self.assertIn("typedef int32_t acc_t", prompt)
+        self.assertEqual((setting.period, setting.iters, setting.num_ctx), (10, 15, 8192))
+        self.assertEqual(setting.limits, {
+            "lut": 184320, "ff": 368640, "dsp": 1382, "bram": 499, "uram": 76,
+        })
+        row = dict(setting.limits, estimated_period_ns=10)
+        self.assertEqual(harness.classify(row, setting), "ok")
+        for resource, cap in setting.limits.items():
+            with self.subTest(resource=resource):
+                self.assertIn(f"{cap:,}" if resource in ("lut", "ff") else str(cap), prompt)
+                self.assertEqual(
+                    harness.classify(dict(row, **{resource: cap + 1}), setting), "over_limit"
+                )
+
+    def test_expired_bench_stops_tree_and_raises_timeout(self):
+        with patch.object(run_variant.subprocess, "Popen") as popen, patch.object(
+            run_variant, "stop_bench_tree"
+        ) as stop, patch.dict(run_variant.os.environ, {"HLS_BENCH_TIMEOUT_SECONDS": "60"}):
+            process = popen.return_value.__enter__.return_value
+            process.wait.side_effect = subprocess.TimeoutExpired("make", 3600)
+            with self.assertRaises(run_variant.BenchTimeout):
+                run_variant.run_bench(["make", "bench"])
+            process.wait.assert_called_once_with(timeout=60)
+            stop.assert_called_once_with(process)
+
+    def test_windows_cleanup_checks_for_vitis_processes(self):
+        process = SimpleNamespace(pid=7, wait=lambda timeout: None)
+        stopped = SimpleNamespace(returncode=0)
+        running = SimpleNamespace(stdout='"vitis_hls.exe","8"')
+        with patch.object(run_variant.os, "name", "nt"), patch.object(
+            run_variant.subprocess, "run", side_effect=[stopped, running]
+        ) as command:
+            with self.assertRaisesRegex(RuntimeError, "Benchmark processes still running"):
+                run_variant.stop_bench_tree(process)
+        self.assertEqual(command.call_args_list[0].args[0], [
+            "taskkill.exe", "/T", "/F", "/PID", "7",
+        ])
+        self.assertEqual(command.call_args_list[1].args[0][0], "tasklist.exe")
+
     def test_variant_routes_csv_and_forces_auto_pipelining_off(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -50,7 +98,7 @@ class MatchedSettingsTests(unittest.TestCase):
                 writer.writeheader()
                 writer.writerow({"label": "gemm_test", "latency_max": "1032"})
             with patch.object(run_variant, "ROOT", root), patch.object(
-                run_variant.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+                run_variant, "run_bench", return_value=SimpleNamespace(returncode=0)
             ) as make:
                 row = run_variant.run_variant("test", "source", get_setting(), target)
             self.assertEqual(row["latency_max"], "1032")

@@ -16,6 +16,8 @@ class Setting:
     n: int
     iters: int
     limits: dict
+    num_ctx: int = 4096
+    seeded: bool = False
 
     @property
     def results(self):
@@ -33,6 +35,11 @@ SETTINGS = {
                               "xczu7ev-ffvc1156-2-e", 10.0, "int8", 32, 15,
                               {"dsp": 1728, "bram": 624, "lut": 230400,
                                "ff": 460800, "uram": 96}),
+    "zcu106_int8_n64": Setting("zcu106_int8_n64", "Xilinx Zynq UltraScale+ FPGA (ZCU106)",
+                              "xczu7ev-ffvc1156-2-e", 10.0, "int8", 64, 15,
+                              {"dsp": 1382, "bram": 499, "lut": 184320,
+                               "ff": 368640, "uram": 76},
+                              num_ctx=8192, seeded=True),
 }
 
 

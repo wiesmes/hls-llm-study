@@ -118,3 +118,15 @@ Three intervals exceeded 60 minutes.
 All other measurable intervals were below 60 minutes. Attempt 10 of
 `20261112_1425_full`, `20261113_1626_full`, and
 `20261113_1721_metrics_only` had no batch end timestamp for this estimate.
+
+## 2026-11-30 ZCU106 matched setting (America/New_York)
+
+- Counted 32x32 INT16 Zynq-7020 runs used the old testbench, including
+  its symmetric A input. The ZCU106 INT8 testbench compares every output
+  against a software reference for two fixed-seed input sets, each using
+  the full INT8 range in both matrices.
+- `zcu106_int8_n64` uses `qwen2.5-coder:7b` at temperature 0.8 with
+  `num_ctx=8192`. Run k in each condition uses Ollama seed k (1 through 5).
+  Each attempt within a run uses the same seed.
+- The harness gives each `make bench` invocation 3,600 seconds and records
+  an expired attempt as `timeout` after stopping the build process tree.

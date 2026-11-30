@@ -9,26 +9,36 @@ metrics=$((10#$1))
 full=$((10#$2))
 setting=${3:-z7020_int16_n32}
 case "$setting" in
-    z7020_int16_n32|zcu106_int8_n32) ;;
+    z7020_int16_n32|zcu106_int8_n32|zcu106_int8_n64) ;;
     *) echo "Unknown setting: $setting" >&2; exit 2 ;;
 esac
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 1
 export PATH="$PATH:/c/Program Files (x86)/GnuWin32/bin:/c/AMDDesignTools/2025.2/Vitis/bin"
 mkdir -p "results/$setting" "logs/batch/$setting" || exit 1
 next=metrics_only
+metrics_seed=0
+full_seed=0
 while (( metrics > 0 || full > 0 )); do
     if [[ $next == metrics_only ]] && (( metrics > 0 )) || (( full == 0 )); then
         condition=metrics_only
+        metrics_seed=$((metrics_seed + 1))
+        seed=$metrics_seed
         metrics=$((metrics - 1))
         next=full
     else
         condition=full
+        full_seed=$((full_seed + 1))
+        seed=$full_seed
         full=$((full - 1))
         next=metrics_only
     fi
     start=$(date --iso-8601=seconds)
     output=$(mktemp) || exit 1
-    py -u scripts/harness.py "$condition" --setting "$setting" > "$output" 2>&1
+    seed_args=()
+    if [[ $setting == zcu106_int8_n64 ]]; then
+        seed_args=(--seed "$seed")
+    fi
+    py -u scripts/harness.py "$condition" --setting "$setting" "${seed_args[@]}" > "$output" 2>&1
     code=$?
     end=$(date --iso-8601=seconds)
     cat "$output"
