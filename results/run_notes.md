@@ -67,3 +67,54 @@ not been started.
   0 BRAM_18K, estimated period 6.471 ns. The batch continued to attempt 2.
 
 20261116_1623_metrics_only: PC was put to sleep during attempt 2's synthesis (about 16:28 to 17:35 EST). The run resumed in the same process; attempt 2's result (16,395 cycles, matching attempt 1's design) is unaffected.
+
+## 2026-11-27 model verification (America/New_York)
+
+- Manifest file SHA-256: `4aaba1ee422af93aad53ecbdfc8a159770cf254a9950b7a4304cf9ee3555ef31`.
+  The manifest was last modified on 2026-11-12 at 13:38 EST, before the first
+  counted run (`20261112_1425_full`).
+- `ollama list` reports ID `dae161e27b0e` for `qwen2.5-coder:7b` (7.6B parameters,
+  `Q4_K_M` quantization).
+- Ollama is now `0.40.16`. The earlier counted runs used `0.40.15`.
+
+## 2026-11-27 synthesis timeout (America/New_York)
+
+Any synthesis attempt that runs longer than 60 minutes is stopped and counted as
+`synth_fail`. This rule applies to all counted runs and matches the planned
+main-experiment timeout.
+
+Run `20261127_1300_full`, attempt 1, started synthesis at about 13:02 EST.
+At 15:10 EST, `vitis_hls` was still using CPU, with about 4,282 CPU seconds
+and rising. The synthesis was stopped at `2026-11-27T16:04:39.0165132-05:00`.
+The harness recorded `synth_fail` in the iteration 2 prompt history.
+The kernel is saved at `kernels/gemm/gemm_20261127_1300_full_iter1.cpp`.
+Its CHANGE was “Loop unrolling and pipelining” with complete
+`ARRAY_PARTITION` on A, B and C and `PIPELINE II=4`.
+
+
+## 2026-11-30 study closeout (America/New_York)
+
+- The November 27 batch launched at 12:14:55 EST. The first run started at
+  12:15:10 EST and the final run ended at 18:04:17 EST on November 27.
+  Command: `bash scripts/run_batch.sh 2 2`. Source commit:
+  `1ef90a297bed299925042d176164fb6f55b97523`. Ollama: `0.40.16`.
+  Reported model ID: `dae161e27b0e`. Manifest SHA-256 prefix: `4aaba1ee422a`
+  (full hash above). All four runs exited 0.
+- The November 16 batch was stopped manually after three complete runs.
+  Its partial fourth run, `20261117_1342_full`, is excluded from the study.
+
+### Timeout audit for the ten counted runs
+
+Attempt intervals were estimated from successive prompt file modification
+times, using the batch end time for the final attempt where available.
+Three intervals exceeded 60 minutes.
+
+| Run and attempt | Estimated interval | Recorded outcome | Best feasible latency if counted as synth_fail |
+| --- | ---: | --- | --- |
+| `20261116_1623_metrics_only`, attempt 2 | 72.28 min | Feasible at 16,395 cycles. The PC slept about 67 minutes. HLS reported 1 min 18 s for synthesis. | Unchanged at 4,369 cycles. The measured synthesis was below the cutoff. |
+| `20261116_1842_metrics_only`, attempt 2 | 1,101.39 min | Synthesized at 812 cycles, over the DSP, LUT and FF limits. HLS reported 18 h 16 min 44 s for synthesis. | Unchanged at 4,713 cycles. |
+| `20261127_1300_full`, attempt 1 | 185.09 min | Stopped at 16:04:39 EST and recorded as `synth_fail`. No metrics row. | Unchanged at the 165,953-cycle `gemm_unopt` baseline. |
+
+All other measurable intervals were below 60 minutes. Attempt 10 of
+`20261112_1425_full`, `20261113_1626_full`, and
+`20261113_1721_metrics_only` had no batch end timestamp for this estimate.
