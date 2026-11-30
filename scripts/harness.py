@@ -42,6 +42,14 @@ def normalize(code):
     code = re.sub(r"/\*.*?\*/", "", code, flags=re.DOTALL)   # remove /* */ comments
     return re.sub(r"\s+", "", code)                          # remove all whitespace
 
+def has_interface_pragma(code):
+    """Detect interface overrides before building a default-interface candidate."""
+    code = re.sub(r"\\\n", "", code)
+    code = re.sub(r"/\*.*?\*/", " ", code, flags=re.DOTALL)
+    return bool(re.search(r"^\s*#\s*pragma\s+HLS\s+INTERFACE\b", code,
+                          flags=re.MULTILINE | re.IGNORECASE))
+
+
 def get_change(code):
     """Return the model's one-line description of its change, from a '// CHANGE:' comment."""
     match = re.search(r"//\s*CHANGE:\s*(.*)", code)
@@ -203,6 +211,8 @@ def main():
         code = extract_code(reply)
         if code is None:
             row, status = None, "no_code"
+        elif setting.name == "zcu106_int8_n64" and has_interface_pragma(code):
+            row, status = None, "interface_override"
         elif normalize(code) in seen:
             row, status = None, "duplicate"
         else:

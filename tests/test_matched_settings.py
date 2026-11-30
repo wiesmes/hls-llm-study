@@ -63,6 +63,17 @@ class MatchedSettingsTests(unittest.TestCase):
                     harness.classify(dict(row, **{resource: cap + 1}), setting), "over_limit"
                 )
 
+    def test_detects_interface_overrides(self):
+        self.assertTrue(harness.has_interface_pragma(
+            "  #pragma HLS INTERFACE m_axi port=A"
+        ))
+        self.assertTrue(harness.has_interface_pragma(
+            "  # pragma hls /* comment */ interface s_axilite port=return"
+        ))
+        self.assertFalse(harness.has_interface_pragma(
+            "// #pragma HLS INTERFACE m_axi port=A\n#pragma HLS PIPELINE II=1"
+        ))
+
     def test_expired_bench_stops_tree_and_raises_timeout(self):
         with patch.object(run_variant.subprocess, "Popen") as popen, patch.object(
             run_variant, "stop_bench_tree"
