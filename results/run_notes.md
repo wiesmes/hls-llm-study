@@ -118,3 +118,12 @@ Three intervals exceeded 60 minutes.
 All other measurable intervals were below 60 minutes. Attempt 10 of
 `20261112_1425_full`, `20261113_1626_full`, and
 `20261113_1721_metrics_only` had no batch end timestamp for this estimate.
+
+The retained attempt 10 HLS logs provide the following additional timing evidence.
+
+| Run | HLS-reported synthesis time |
+| --- | --- |
+| `20261112_1425_full` | No duration reported. The log exists and starts `csynth_design`, but ends mid-synthesis without a completion line. The later retry also did not complete synthesis. |
+| `20261113_1626_full` | 3 min 36 s |
+| `20261113_1721_metrics_only` | 1 min 6 s |
+
