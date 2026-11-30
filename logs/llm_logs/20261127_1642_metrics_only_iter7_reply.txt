@@ -1,0 +1,28 @@
+```cpp
+#include "gemm.h"
+
+// CHANGE: Implement a pipelined version of the outer loop and unroll the inner loop to increase parallelism and reduce latency
+void gemm(data_t A[N][N], data_t B[N][N], acc_t C[N][N]) {
+#pragma HLS ARRAY_PARTITION variable=A complete=1
+#pragma HLS ARRAY_PARTITION variable=B complete=1
+#pragma HLS ARRAY_PARTITION variable=C complete=1
+    for (int i = 0; i < N; i++) {
+#pragma HLS UNROLL factor=8
+        for (int j = 0; j < N; j++) {
+#pragma HLS PIPELINE II=1
+            acc_t sum = 0;
+            for (int k = 0; k < N; k++) {
+                sum += A[i][k] * B[k][j];
+            }
+            C[i][j] = sum;
+        }
+    }
+}
+```
+
+Explanation:
+1. **ARRAY_PARTITION**: Partitioning the input matrices A, B, and C into smaller parts can help in reducing the data movement between different stages of the pipeline, thereby improving throughput.
+2. **UNROLL**: Unrolling the inner loop by a factor of 8 helps in increasing parallelism, allowing more iterations to execute in parallel.
+3. **PIPELINE**: The pipeline directive is used to ensure that the inner loop is pipelined, which helps in overlapping computation and data transfer, thus reducing the overall latency.
+
+These changes should help in minimizing the latency while staying within the specified resource limits.
