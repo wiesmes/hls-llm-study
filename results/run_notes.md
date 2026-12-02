@@ -130,3 +130,18 @@ All other measurable intervals were below 60 minutes. Attempt 10 of
   Each attempt within a run uses the same seed.
 - The harness gives each `make bench` invocation 3,600 seconds and records
   an expired attempt as `timeout` after stopping the build process tree.
+
+## 2026-12-02 ZCU106 batch exclusion and model request fixes
+
+All ZCU106 batch runs from November 30 through December 1 are excluded.
+Every attempt in a run reused the same seed, and repeated metrics_only
+prompts often returned byte-identical replies. Attempt 9 of
+`20261201_1135_zcu106_int8_n64_metrics_only` raised a 600-second Ollama
+read timeout and ended the run. A read timeout also ended the seed-2 full run.
+
+- Keep base seeds 1 through 5 per condition. Attempt n sends
+  `base_seed * 1000 + n` so repeated prompts can receive a different sample.
+- Cap generation at `num_predict=2048` and save request options per attempt.
+- Record model timeouts as `llm_timeout` and other request failures as
+  `llm_error`. Each counts as a failed attempt and the run continues.
+  A refused connection ends the run as `tool_error`.

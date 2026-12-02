@@ -12,7 +12,7 @@ from pathlib import Path
 from datetime import datetime
 
 
-from llm_client import ask, save_counts
+from llm_client import ModelCallError, NUM_PREDICT, ask, save_counts
 from run_variant import BenchTimeout, run_variant
 from settings import DEFAULT_SETTING, SETTINGS, get_setting, header_context
 
@@ -184,7 +184,7 @@ def main():
     (log_dir / f"{run_id}_run.json").write_text(json.dumps({
         "setting": setting.name, "part": setting.part, "period_ns": setting.period,
         "dtype": setting.dtype, "n": setting.n, "iters": n_iters,
-        "num_ctx": setting.num_ctx, "seed": args.seed, "temperature": 0.8,
+        "num_ctx": setting.num_ctx, "seed": args.seed, "num_predict": NUM_PREDICT, "temperature": 0.8,
         "limits": setting.limits, "results_csv": str(results_csv), "log_dir": str(log_dir),
     }, indent=2) + "\n", encoding="utf-8")
 
@@ -202,9 +202,20 @@ def main():
         prompt = build_prompt(current_code, format_metrics(current_row),
                               warnings_text, history_text, setting)
 
-        print("Asking model...")
-        reply = ask(prompt, num_ctx=setting.num_ctx, seed=args.seed)
         (log_dir / f"{name}_prompt.txt").write_text(prompt, encoding="utf-8")
+        attempt_seed = None if args.seed is None else args.seed * 1000 + i
+        print("Asking model...")
+        try:
+            reply = ask(prompt, num_ctx=setting.num_ctx, seed=attempt_seed,
+                        request_log=log_dir / f"{name}_request.json")
+        except ModelCallError as error:
+            detail = " ".join(str(error).split())
+            summary = f'iter{i}: "model request" -> {error.status}: {detail}'
+            history.append(summary)
+            print(summary)
+            if error.status == "tool_error":
+                raise SystemExit(1) from None
+            continue
         (log_dir / f"{name}_reply.txt").write_text(reply, encoding="utf-8")
         save_counts(log_dir / f"{name}_counts.json")
 

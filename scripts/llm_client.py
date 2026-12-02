@@ -6,33 +6,59 @@ from pathlib import Path
 
 import requests
 
-# Step 1: the address and the model name (the URL and "model" from the curl test)
 OLLAMA_URL = "http://localhost:11434/api/generate"
-#OLLAMA_MODEL = "fake-model"
 OLLAMA_MODEL = "qwen2.5-coder:7b"
-# Step 2: define ask(prompt) and build the data to send
-def ask(prompt, *, num_ctx=4096, seed=None):
-    payload = {
-        "model": OLLAMA_MODEL,
-        "prompt": prompt,
-        "stream": False,
-        "options": {"temperature": 0.8, "num_ctx": num_ctx}
-    }
+NUM_PREDICT = 2048
 
+
+class ModelCallError(Exception):
+    def __init__(self, status, detail):
+        super().__init__(detail)
+        self.status = status
+
+
+def connection_refused(error):
+    pending = [error]
+    seen = set()
+    while pending:
+        cause = pending.pop()
+        if id(cause) in seen:
+            continue
+        seen.add(id(cause))
+        if isinstance(cause, ConnectionRefusedError):
+            return True
+        pending.extend(item for item in (
+            cause.__cause__, cause.__context__, getattr(cause, "reason", None),
+            *cause.args,
+        ) if isinstance(item, BaseException))
+    return False
+
+
+def ask(prompt, *, num_ctx=4096, seed=None, request_log=None):
+    options = {"temperature": 0.8, "num_ctx": num_ctx, "num_predict": NUM_PREDICT}
     if seed is not None:
-        payload["options"]["seed"] = seed
+        options["seed"] = seed
+    payload = {"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "options": options}
+    if request_log is not None:
+        metadata = {"model": OLLAMA_MODEL, "options": options, "timeout_seconds": 600}
+        Path(request_log).write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
-# Step 3: send it to the server and wait for the reply
-
-    response = requests.post(OLLAMA_URL, json=payload, timeout=600)
-
-# Step 4: read the JSON reply and return the "response" field
-    if response.status_code == 200:
+    try:
+        response = requests.post(OLLAMA_URL, json=payload, timeout=600)
+        response.raise_for_status()
         data = response.json()
-        ask.last_counts = {key: data.get(key) for key in ("prompt_eval_count", "eval_count")}
-        return data["response"]
-    else:
-        raise Exception(f"Request failed with status code {response.status_code}: {response.text}")
+        reply = data.get("response") if isinstance(data, dict) else None
+        if not isinstance(reply, str) or data.get("error"):
+            raise ModelCallError("llm_error", str(data.get("error") or "Invalid Ollama response")
+                                 if isinstance(data, dict) else "Invalid Ollama response")
+    except requests.Timeout as error:
+        raise ModelCallError("llm_timeout", str(error)) from error
+    except requests.RequestException as error:
+        status = "tool_error" if connection_refused(error) else "llm_error"
+        raise ModelCallError(status, str(error)) from error
+
+    ask.last_counts = {key: data.get(key) for key in ("prompt_eval_count", "eval_count")}
+    return reply
 
 
 def save_counts(path):
