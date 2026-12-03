@@ -13,6 +13,14 @@ case "$setting" in
     *) echo "Unknown setting: $setting" >&2; exit 2 ;;
 esac
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 1
+case "$OSTYPE" in
+    msys*|cygwin*)
+        if [[ ${HLS_BATCH_KEEP_AWAKE:-} != 1 ]]; then
+            windows_bash=$(cygpath -w "$BASH") || exit 1
+            exec py scripts/keep_awake.py "$windows_bash" scripts/run_batch.sh "$@"
+        fi
+        ;;
+esac
 export PATH="$PATH:/c/Program Files (x86)/GnuWin32/bin:/c/AMDDesignTools/2025.2/Vitis/bin"
 mkdir -p "results/$setting" "logs/batch/$setting" || exit 1
 next=metrics_only

@@ -9,6 +9,7 @@ import requests
 OLLAMA_URL = "http://localhost:11434/api/generate"
 OLLAMA_MODEL = "qwen2.5-coder:7b"
 NUM_PREDICT = 2048
+REQUEST_TIMEOUT_SECONDS = 1800
 
 
 class ModelCallError(Exception):
@@ -40,11 +41,12 @@ def ask(prompt, *, num_ctx=4096, seed=None, request_log=None):
         options["seed"] = seed
     payload = {"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "options": options}
     if request_log is not None:
-        metadata = {"model": OLLAMA_MODEL, "options": options, "timeout_seconds": 600}
+        metadata = {"model": OLLAMA_MODEL, "options": options,
+                    "timeout_seconds": REQUEST_TIMEOUT_SECONDS}
         Path(request_log).write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
     try:
-        response = requests.post(OLLAMA_URL, json=payload, timeout=600)
+        response = requests.post(OLLAMA_URL, json=payload, timeout=REQUEST_TIMEOUT_SECONDS)
         response.raise_for_status()
         data = response.json()
         reply = data.get("response") if isinstance(data, dict) else None

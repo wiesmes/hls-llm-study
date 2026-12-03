@@ -145,3 +145,26 @@ read timeout and ended the run. A read timeout also ended the seed-2 full run.
 - Record model timeouts as `llm_timeout` and other request failures as
   `llm_error`. Each counts as a failed attempt and the run continues.
   A refused connection ends the run as `tool_error`.
+
+## 2026-12-03 ZCU106 timeout diagnosis and power settings
+
+- Ollama ran on the CPU at 3.05 to 5.53 generated tokens per second. The laptop
+  has Intel Iris Xe graphics and no NVIDIA GPU. Comparing `num_ctx=4096` with
+  `8192` showed no consistent speed difference across the measurements.
+- The Ollama request timeout is now 1,800 seconds. Generating a full 2,048-token
+  reply at 3.05 tokens per second can take over 11 minutes before prompt
+  evaluation and model loading are included. Request timeouts still count as
+  `llm_timeout`.
+- The November 30 to December 1 batch ran partly on battery. On December 1,
+  Windows entered Modern Standby at 12:00:55 PM EST after an idle timeout.
+  The exit event at 12:35:58 PM confirmed sleep on battery. Ollama returned
+  HTTP 500 two seconds later.
+- During the December 2 smoke test, closing the lid put the laptop into
+  Modern Standby on battery at 1:08:06 PM EST while Ollama was loading the
+  model. The lid reopened at 3:02:38 PM, when Ollama logged the client
+  disconnect. Windows logged a separate battery-triggered hibernation
+  after the request ended.
+- The one-hour synthesis limit counts wall-clock time. Keep the laptop
+  awake and plugged in for the whole batch, with the lid open if closing
+  it triggers sleep. On Windows, the batch holds a system-required power
+  request until the batch shell exits.
